@@ -6,6 +6,7 @@ FROM php:8.3-cli-alpine AS build
 # Install build dependencies: git, npm (for frontend assets), and php extensions libs.
 RUN apk update && apk add --no-cache \
     git \
+    curl \
     nodejs \
     npm \
     libzip-dev \
@@ -17,6 +18,9 @@ RUN apk update && apk add --no-cache \
 # Install required PHP extensions for the build
 RUN docker-php-ext-configure gd --with-jpeg \
     && docker-php-ext-install pdo pdo_mysql gd zip
+
+# **FIX:** Install Composer globally
+RUN curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
 
 # Set the working directory
 WORKDIR /app
@@ -98,7 +102,7 @@ RUN printf '%s\n' \
     'nodaemon=true' \
     '' \
     '[program:php-fpm]' \
-    'command=/usr/sbin/php-fpm8 -F' \
+    'command=/usr/sbin/php-fpm -F' \
     'autostart=true' \
     'autorestart=true' \
     'priority=5' \
@@ -118,14 +122,10 @@ RUN printf '%s\n' \
     'stderr_logfile_maxbytes=0' \
     '' > /etc/supervisord.conf
 
-# 3. Fix the PHP-FPM command name for the current Alpine base (php-fpm8)
-# If you use a different PHP version, you may need to adjust "php-fpm8" above.
-RUN sed -i 's/php-fpm8/php-fpm/' /etc/supervisord.conf
-
 # --- END CONFIGURATION FILES INLINE ---
 
 # Expose port 80 for Nginx
 EXPOSE 80
 
-# The entrypoint script will start supervisord
+# The entrypoint script will start supervisord, which manages Nginx and PHP-FPM
 CMD ["/usr/bin/supervisord", "-c", "/etc/supervisord.conf"]

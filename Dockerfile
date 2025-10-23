@@ -3,7 +3,7 @@
 # -----------------------------------------------------------------
 FROM php:8.3-cli-alpine AS build
 
-# Install build dependencies: git, npm (for frontend assets), and php extensions libs.
+# Install build dependencies: git, curl, npm, and php extensions libs.
 RUN apk update && apk add --no-cache \
     git \
     curl \
@@ -12,33 +12,38 @@ RUN apk update && apk add --no-cache \
     libzip-dev \
     libpng-dev \
     jpeg-dev \
-    # Clear cache in the same RUN command to save space
     && rm -rf /var/cache/apk/*
 
 # Install required PHP extensions for the build
 RUN docker-php-ext-configure gd --with-jpeg \
     && docker-php-ext-install pdo pdo_mysql gd zip
 
-# **FIX:** Install Composer globally
+# Install Composer globally
 RUN curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
 
 # Set the working directory
 WORKDIR /app
 
-# Copy only necessary files for dependencies to leverage Docker's build cache
+# Copy Composer files only for the dependency step
 COPY composer.lock composer.json ./
+
+# 1. Install Composer dependencies (the artisan script will fail as 'artisan' isn't copied yet)
+RUN composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist --ignore-platform-reqs
+
+# **FIXED: Copy the full application code now so 'artisan' is available**
+COPY . .
+
+# 2. **FIXED STEP**: Manually run the package:discover script that previously failed
+RUN php artisan package:discover --ansi
+
+# Copy Node files only for the build step (they should be present from the main COPY command above, 
+# but copying them again ensures proper caching if only package files change)
 COPY package.json package-lock.json ./
 
-# 1. Install Composer dependencies (production only, no dev)
-RUN composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist
-
-# 2. Install NPM/Node dependencies and compile frontend assets (if any)
+# 3. Install NPM/Node dependencies and compile frontend assets (if any)
 # REMOVE the next two lines if your Laravel app is API-only or you compile assets externally.
 RUN npm install \
     && npm run build
-
-# Copy the rest of the application source code
-COPY . .
 
 # Run final Laravel optimization commands
 RUN php artisan config:cache \
@@ -58,13 +63,12 @@ FROM php:8.3-fpm-alpine
 RUN apk update && apk add --no-cache \
     nginx \
     supervisor \
-    # Clear cache in the same RUN command to save space
     && rm -rf /var/cache/apk/*
 
 # Copy the entire optimized application from the build stage
 COPY --from=build /app /var/www/html
 
-# Set working directory and configure user
+# Set working directory
 WORKDIR /var/www/html
 
 # --- CONFIGURATION FILES INLINE ---
